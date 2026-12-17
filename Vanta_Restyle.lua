@@ -979,7 +979,7 @@ function B:window()
 		end
 	end)
 	self:hit(self.avatar, "MyProfile", function()
-		self:accountPopup(self.avatar)
+		self:Go("Profiles")
 	end)
 	self:hint(self.avatar, function()
 		return "My profile"
@@ -989,7 +989,7 @@ function B:window()
 			{
 				"My profile",
 				function()
-					self:accountPopup(self.avatar)
+					self:Go("Profiles")
 				end,
 			},
 			{
@@ -1337,7 +1337,7 @@ function Pages:bindArt()
 		self:search(false)
 	end)
 	self:hit(links.Profiles, "Open", function()
-		self:accountPopup(self.avatar)
+		self:Go("Profiles")
 	end)
 	self:hit(links.Settings, "Open", function()
 		self:Go("Settings")
@@ -1396,30 +1396,6 @@ function Pages:bindArt()
 		b.Position = UDim2.fromOffset(12, 55 + 42 * (i - 1))
 	end
 
-end
-function Pages:SetLicenseInfo(info)
-	self.licenseInfo = self.licenseInfo or {}
-	for _, key in { "TimeLeft", "Plan", "Status" } do
-		if info[key] ~= nil then self.licenseInfo[key] = tostring(info[key]) end
-	end
-end
-function Pages:accountPopup(anchor)
-	local info = self.licenseInfo or {}
-	local p = self:popup(anchor, 260, 174)
-	local player = game:GetService("Players").LocalPlayer
-	self:text(p, player and player.Name or "Profile", 14, 5, 232, 30, 16)
-	self:box(p, 14, 39, 232, 1, "line")
-	local rows = { {"Access", info.Plan or "Not set"}, {"Time left", info.TimeLeft or "Not set"}, {"Status", info.Status or "Not set"} }
-	for i, row in rows do
-		local y = 43 + (i - 1) * 27
-		self:text(p, row[1], 14, y, 90, 26, 13, "muted")
-		local value = self:text(p, row[2], 106, y, 140, 26, 13)
-		value.TextXAlignment = Enum.TextXAlignment.Right
-	end
-	self:button(p, "Manage configs", 14, 130, 232, 30, function()
-		self:close()
-		self:Go("Manage")
-	end, "raised")
 end
 function Pages:profileStatus()
 	local art = self.art.Profiles
@@ -2594,13 +2570,86 @@ Section.Control = T
 return Section
 
 end
+registry["Interface/NestedTabs"] = function()
+local Tabs = { MaxDepth = 2 }
+
+function Tabs.path(page)
+	local path = {}
+	while page do
+		table.insert(path, 1, page)
+		assert(#path <= Tabs.MaxDepth + 1, "Nested tab depth exceeded")
+		page = page.parent
+	end
+	return path
+end
+
+function Tabs.leaf(page)
+	for _ = 1, Tabs.MaxDepth + 1 do
+		local nextPage = page.last
+		if not nextPage or nextPage.dead or nextPage.parent ~= page then nextPage = page.children[1] end
+		if not nextPage then return page end
+		page = nextPage
+	end
+	error("Nested tab depth exceeded")
+end
+
+function Tabs.remember(page)
+	for _, child in ipairs(Tabs.path(page)) do
+		if child.parent then child.parent.last = child end
+	end
+end
+
+function Tabs.contains(parent, page)
+	for _, ancestor in ipairs(Tabs.path(page)) do if ancestor == parent then return true end end
+	return false
+end
+
+function Tabs.layout(w, path, side, width)
+	w.subrows = w.subrows or {{track=w.subtrack,bar=w.subbar}}
+	for _, page in pairs(w.pages) do if page.parent then page.nav.Visible=false end end
+	for depth=1, #path-1 do
+		local parent, selected = path[depth], path[depth+1]
+		local row=w.subrows[depth]
+		if not row then
+			local track=w:box(w.main,0,0,1,36,"panel")
+			track.ZIndex=5; w:border(track)
+			local bar=w:scroll(track,0,0,1,1)
+			bar.ZIndex=5; bar.ScrollingDirection=Enum.ScrollingDirection.X
+			row={track=track,bar=bar}; w.subrows[depth]=row
+		end
+		if row.parent~=parent then row.bar.CanvasPosition=Vector2.zero; row.parent=parent end
+		local x=4
+		for _, child in ipairs(parent.children) do
+			local nav=child.nav
+			nav.Parent=row.bar; nav.Visible=true
+			local measured=game:GetService("TextService"):GetTextSize(nav.Text,nav.TextSize,Enum.Font.GothamMedium,Vector2.new(1000,28))
+			local size=math.clamp(math.ceil(measured.X)+32,84,230)
+			nav.Position=UDim2.fromOffset(x,4); nav.Size=UDim2.fromOffset(size,28); x+=size+4
+			child.indicator.Visible=child==selected
+			nav.Font=if child==selected then Enum.Font.GothamMedium else Enum.Font.Gotham
+			w:paint(nav,"TextColor3",if child==selected then "text" else "muted")
+			w:paint(nav,"BackgroundColor3",if child==selected then "tint" else "panel")
+		end
+		row.track.Visible=true
+		row.track.Position=UDim2.fromOffset(side+24,79+(depth-1)*42)
+		row.track.Size=UDim2.fromOffset(math.min(width,x),36)
+		row.bar.Size=UDim2.fromScale(1,1); row.bar.CanvasSize=UDim2.fromOffset(x,0)
+	end
+	for depth,row in ipairs(w.subrows) do if depth>=#path then row.track.Visible=false end end
+end
+
+return Tabs
+
+end
 registry["Interface/Layout"] = function()
 local C = loadModule("Core/Core")
 local Section = loadModule("Core/Controls")
 local L = {}
 local Page = {}
 local Lucide = loadModule("Assets/Lucide")
+local NestedTabs = loadModule("Interface/NestedTabs")
 function Page:Section(name)
+	assert(#self.children == 0, "Add sections to a leaf subtab")
 	local w = self.w
 	local f = w:box(self.body, 0, 0, 10, 10, "panel")
 	f.Name = name
@@ -2617,7 +2666,8 @@ function Page:Section(name)
 	return s
 end
 function Page:Subtab(name)
-	assert(not self.parent and #self.sections == 0)
+	assert(#self.sections == 0, "Create subtabs before adding sections")
+	assert(#NestedTabs.path(self) <= NestedTabs.MaxDepth, "Supports two subtab rows")
 	return self.w:page(name, nil, self)
 end
 function L:page(name, icon, parent)
@@ -2625,7 +2675,7 @@ function L:page(name, icon, parent)
 	if icon then
 		Lucide.lookup(icon)
 	end
-	local key = if parent then parent.name .. "/" .. name else name
+	local key = if parent then parent.key .. "/" .. name else name
 	assert(not self.pages[key])
 	local page = setmetatable(
 		{ w = self, key = key, name = name, icon = icon, sections = {}, children = {}, parent = parent },
@@ -2704,19 +2754,17 @@ function L:Go(key)
 		key = "Profiles"
 	end
 	local page = assert(self.pages[key], key)
-	page = page.last or page.children[1] or page
+	page = NestedTabs.leaf(page)
 	self:close()
 	self:stop()
 	self:captureKey(nil)
-	if page.parent then
-		page.parent.last = page
-	end
+	NestedTabs.remember(page)
 	self.current = page
 	if self.ready and self:Get("pref.resume") then
 		self:savePreferences()
 	end
 	self:layout(true)
-	local nav = (page.parent or page).nav
+	local nav = NestedTabs.path(page)[1].nav
 	if nav and nav.Parent == self.nav then
 		local top = nav.Position.Y.Offset
 		local y = self.nav.CanvasPosition.Y / self.scale
@@ -2732,7 +2780,7 @@ function Page:Destroy()
 		return
 	end
 	assert(self.custom or self.parent, "Cannot remove built-in page")
-	if w.current == self or w.current.parent == self then
+	if NestedTabs.contains(self, w.current) then
 		w:Go("Home")
 	end
 	self.dead = true
@@ -2837,7 +2885,8 @@ function L:layout(animate)
 	self.H = math.floor(H / self.scale)
 	self.root.Size = UDim2.fromOffset(self.W, self.H)
 	local page = self.current
-	local top = page.parent or page
+	local path = NestedTabs.path(page)
+	local top = path[1]
 	local count = 0
 	for _, section in page.sections do
 		for _, c in section.items do
@@ -2857,7 +2906,7 @@ function L:layout(animate)
 		manual,
 		self.maximized
 	)
-	local sub = if page.parent then 42 else 0
+	local sub = (#path - 1) * 42
 	local width = w - side - 48
 	local bottoms = { 1, 1 }
 	local total = 0
@@ -2882,7 +2931,7 @@ function L:layout(animate)
 		if manual
 			then math.max(324, math.floor(manual.h / self.scale))
 			elseif self.maximized then math.floor(self.H * 0.94)
-			elseif not self:Get("ui.dynamic") then math.min(602, math.floor(self.H * 0.9))
+			elseif not self:Get("ui.dynamic") then math.min(640, math.floor(self.H * 0.9))
 			elseif self.art[page.key] then math.min(
 				math.max(602, math.min(total + 186, 740)),
 				math.floor(self.H * 0.9)
@@ -2897,31 +2946,9 @@ function L:layout(animate)
 	end
 	self:position("main", self.main, w, h, (self.W - w) / 2, y)
 	self:chromeSize(side, w, h, top)
-	local trackWidth = 4
-	for _, child in top.children do
-		local nav = child.nav
-		local measured = game:GetService("TextService"):GetTextSize(nav.Text, nav.TextSize, Enum.Font.GothamMedium, Vector2.new(1000, 28))
-		local buttonWidth = math.clamp(math.ceil(measured.X) + 32, 84, 230)
-		nav.Position = UDim2.fromOffset(trackWidth, 4)
-		nav.Size = UDim2.fromOffset(buttonWidth, 28)
-		trackWidth += buttonWidth + 4
-	end
-	self.subtrack.Visible = sub > 0
-	self.subtrack.Position = UDim2.fromOffset(side + 24, 79)
-	self.subtrack.Size = UDim2.fromOffset(math.min(width, trackWidth), 36)
-	self.subbar.Size = UDim2.fromScale(1, 1)
-	self.subbar.CanvasSize = UDim2.fromOffset(trackWidth, 0)
+	NestedTabs.layout(self, path, side, width)
 	for _, t in self.pages do
 		t.body.Visible = t == page
-		if t.parent then
-			t.nav.Visible = t.parent == top
-		end
-	end
-	for _, t in top.children do
-		t.indicator.Visible = t == page
-		t.nav.Font = if t == page then Enum.Font.GothamMedium else Enum.Font.Gotham
-		self:paint(t.nav, "TextColor3", if t == page then "text" else "muted")
-		self:paint(t.nav, "BackgroundColor3", if t == page then "tint" else "panel")
 	end
 	local height = math.max(1, h - 182 - sub)
 	local scroll = page.body
@@ -3264,7 +3291,7 @@ function P:profileMenu(b)
 	table.insert(items, {
 		"Manage profiles",
 		function()
-			self:accountPopup(self.avatar)
+			self:Go("Profiles")
 		end,
 	})
 	self:menu(b, items)
@@ -3487,8 +3514,8 @@ function P:tick(dt)
 			self.highlights[row] = nil
 		end
 	end
-	if self.panels.preview.frame.Visible and self:Get("rig.rotate") and not self:Get("ui.reduced") then
-		self.angle += dt * 0.7
+	if self.panels.preview.frame.Visible and self.floatingRig and (self:Get("rig.rotate") or self.floatingRig.overlay.provider) then
+		if self:Get("rig.rotate") and not self:Get("ui.reduced") then self.angle += dt * 0.7 end
 		self:camera()
 	end
 	if self.bindDirty then
@@ -3573,7 +3600,7 @@ function Preview.settings(w, page, add, toggle, slider, choice)
 	toggle(overlay, "rig.bar", "Health bar", true)
 	toggle(overlay, "rig.showDistance", "Distance", true)
 	toggle(overlay, "rig.skeleton", "Skeleton", false)
-	choice(overlay, "rig.boxStyle", "Box style", "Corners", { "Corners", "Full" })
+	choice(overlay, "rig.boxStyle", "Box style", "Corners", { "Corners", "Full", "Rounded" })
 	slider(overlay, "rig.thickness", "Line thickness", 2, 1, 4, " px")
 	slider(overlay, "rig.opacity", "Overlay opacity", 100, 0, 100, "%")
 
@@ -3633,6 +3660,10 @@ function Preview.new(w, canvas)
 		name = label(), distance = label(), number = label(),
 		track = line(), health = line(), corners = {}, bones = {},
 	}
+	overlay.rounded=line()
+	overlay.rounded.BackgroundTransparency=1
+	w:instance("UICorner",overlay.rounded,{CornerRadius=UDim.new(0,5)})
+	overlay.roundedStroke=w:instance("UIStroke",overlay.rounded,{ApplyStrokeMode=Enum.ApplyStrokeMode.Border})
 	overlay.track.BackgroundColor3 = Color3.fromHex("101015")
 	overlay.health.ZIndex = 3
 	for i = 1, 8 do overlay.corners[i] = line() end
@@ -3657,7 +3688,9 @@ function Preview.style(w, o)
 	local box, bone = w:Get("rig.color"), w:Get("rig.boneColor")
 	local health = w:Get("rig.healthColor")
 	o.hp = w:Get("rig.health")
+	o.sampleDistance = w:Get("rig.distance")
 	o.full = w:Get("rig.boxStyle") == "Full"
+	o.round = w:Get("rig.boxStyle") == "Rounded"
 	o.thickness = w:Get("rig.thickness")
 	o.name.Text = "Sample"
 	o.distance.Text = tostring(w:Get("rig.distance")) .. " studs"
@@ -3669,7 +3702,11 @@ function Preview.style(w, o)
 	o.track.Visible = o.number.Visible
 	o.track.BackgroundTransparency = 1 - alpha * health.alpha * 0.85
 	local showBox, showBones = w:Get("rig.box"), w:Get("rig.skeleton")
-	for _, obj in o.corners do tint(obj, showBox, box) end
+	o.rounded.Visible=showBox and o.round and alpha*box.alpha>0
+	o.roundedStroke.Color=Color3.fromHex(box.hex)
+	o.roundedStroke.Transparency=1-alpha*box.alpha
+	o.roundedStroke.Thickness=o.thickness
+	for _, obj in o.corners do tint(obj, showBox and not o.round, box) end
 	for _, obj in o.bones do tint(obj, showBones, bone) end
 end
 
@@ -3698,6 +3735,24 @@ function Preview.draw(o, camera)
 	top, bottom = math.max(19, math.floor(top - 4)), math.min(245, math.ceil(bottom + 4))
 	local t = o.thickness
 	local width, height = right - left, bottom - top
+	place(o.rounded,left,top,width,height)
+	if o.provider then
+		local neck, hips = point(0, 0.7), point(0, -0.85)
+		local bones = {}
+		local function bone(a, b) table.insert(bones, {a.X, a.Y, b.X, b.Y}) end
+		bone(point(0, 1.5), neck)
+		bone(neck, hips)
+		for side = -1, 1, 2 do
+			local shoulder, hip = point(side * 1.5, 0.7), point(side * 0.5, -0.85)
+			bone(neck, shoulder); bone(shoulder, point(side * 1.5, -0.85))
+			bone(hips, hip); bone(hip, point(side * 0.5, -2.8))
+		end
+		local head = point(0, 1.5)
+		o.bounds = {left=left, right=right, top=top, bottom=bottom}
+		o.appearance = o.provider:Draw({x=left,y=top,width=width,height=height,viewportWidth=236,viewportHeight=264,
+			bones=bones,headX=head.X,headY=head.Y,health=o.hp,distance=o.sampleDistance,now=os.clock()})
+		return
+	end
 	local dx = if o.full then math.ceil(width / 2) else math.min(18, math.floor(width / 4))
 	local dy = if o.full then math.ceil(height / 2) else 18
 	local i = 1
@@ -4150,7 +4205,7 @@ return function(
 	slider(placement, "style.alpha", "Transparency", 0, 0, 80, "%")
 	toggle(placement, "style.blur", "Background blur", false)
 	slider(placement, "style.radius", "Corner radius", 6, 0, 16, " px")
-	toggle(placement, "ui.dynamic", "Dynamic sizing", false)
+	toggle(placement, "ui.dynamic", "Dynamic sizing", true)
 	toggle(placement, "ui.remember", "Remember position", true)
 	local studio = looks:Section("Theme studio")
 	local palette = {
@@ -4300,7 +4355,7 @@ return function(
 		}
 	)
 	local keys = overlays:Section("Keybind list")
-	toggle(keys, "panel.keys", "Show keybinds", true)
+	toggle(keys, "panel.keys", "Show keybinds", false)
 	toggle(keys, "keys.active", "Active only", false)
 	toggle(keys, "keys.mode", "Show mode", true)
 	toggle(keys, "keys.hide", "Hide when empty", true)
@@ -5154,6 +5209,7 @@ local function mannequin(w, view)
 		RigType = Enum.HumanoidRigType.R6,
 		DisplayDistanceType = Enum.HumanoidDisplayDistanceType.None,
 	})
+	return model
 end
 
 function P:rig(p)
@@ -5168,7 +5224,7 @@ function P:rig(p)
 	view.Ambient = Color3.fromRGB(165, 165, 165)
 	view.LightColor = Color3.fromRGB(255, 255, 255)
 	view.LightDirection = Vector3.new(-1, -1, 1)
-	mannequin(self, view)
+	rig.model = mannequin(self, view)
 	rig.grid = self:instance("Folder", view, { Name = "FloorGrid" })
 	for i = -4, 4 do
 		for _, alongX in { false, true } do
@@ -5181,8 +5237,10 @@ function P:rig(p)
 		end
 	end
 	rig.overlay = ESP.new(self, p)
+	rig.canvas = p
 	local handle = self:box(p, 9, 0, 218, 264)
 	handle.ZIndex = 4
+	rig.handle = handle
 	self:onDrag(handle, function(start)
 		local initial = self.angle
 		local _, _, width = self:rect(handle)
@@ -5207,6 +5265,51 @@ function P:rig(p)
 	self:updateRig()
 end
 
+-- A renderer shares the existing mannequin, panel, input and layout ownership.
+function P:SetESPPreviewProvider(provider)
+	local rig = self.floatingRig
+	assert(rig, "Preview must be mounted before binding a renderer")
+	if rig.overlay.provider and rig.overlay.provider.Destroy then rig.overlay.provider:Destroy() end
+	rig.overlay.provider = provider
+	rig.overlay.appearance = nil
+	for _, marker in rig.dropMarkers or {} do marker.Visible=false end
+	if provider then
+		provider:Mount(rig.canvas)
+		self:OnUnload(function() if provider.Destroy then provider:Destroy() end end)
+		rig.dropMarkers = rig.dropMarkers or {}
+		for _, side in {"Top","Bottom","Left","Right"} do
+			local marker = rig.dropMarkers[side] or self:box(rig.canvas,0,0,1,1,"accent")
+			marker.ZIndex=11; marker.Visible=false; rig.dropMarkers[side]=marker
+		end
+		for key, obj in pairs(provider.Elements or {}) do
+			obj.Active = true
+			obj.ZIndex = 12
+			self:onDrag(obj, function()
+				local pendingSide
+				return function(pos)
+					local bounds = rig.overlay.bounds
+					if not bounds then return end
+					local cx, cy, cw = self:rect(rig.canvas)
+					local scale = math.max(cw / 236, 0.001)
+					local x, y = (pos.X-cx)/scale, (pos.Y-cy)/scale
+					local distances = {Top=math.abs(y-bounds.top),Bottom=math.abs(y-bounds.bottom),
+						Left=math.abs(x-bounds.left),Right=math.abs(x-bounds.right)}
+					local side, best = "Top", math.huge
+					for name, value in pairs(distances) do if value < best then side, best = name, value end end
+					pendingSide=side
+					for name, marker in pairs(rig.dropMarkers) do marker.Visible=name==side end
+					self:camera()
+				end, function()
+					for _, marker in pairs(rig.dropMarkers) do marker.Visible=false end
+					if pendingSide then provider:SetSide(key,pendingSide) end
+					self:camera()
+				end
+			end)
+		end
+	end
+	self:updateRig()
+end
+
 function P:updateRig()
 	local rig = self.floatingRig
 	if not rig then return end
@@ -5219,6 +5322,10 @@ function P:updateRig()
 		part.Transparency = if grid then 0.45 else 1
 	end
 	ESP.style(self, rig.overlay)
+	if rig.overlay.provider then
+		for _, key in {"name","distance","number","track","health","rounded"} do rig.overlay[key].Visible=false end
+		for _, group in {rig.overlay.corners,rig.overlay.bones} do for _, obj in group do obj.Visible=false end end
+	end
 	self:camera()
 end
 
@@ -5229,6 +5336,53 @@ function P:camera()
 	local rig = self.floatingRig
 	rig.cam.CFrame = CFrame.lookAt(Vector3.new(math.sin(a) * d, 0.35, -math.cos(a) * d), Vector3.new(0, -0.5, 0))
 	ESP.draw(rig.overlay, rig.cam)
+	local appearance = rig.overlay.appearance or {}
+	local now = os.clock()
+	if rig.dropMarkers and rig.overlay.bounds then
+		local b=rig.overlay.bounds
+		for side, marker in pairs(rig.dropMarkers) do
+			local horizontal=side=="Top" or side=="Bottom"
+			marker.Position=UDim2.fromOffset(if side=="Right" then b.right+3 else b.left-3,
+				if side=="Bottom" then b.bottom+3 else b.top-3)
+			marker.Size=UDim2.fromOffset(if horizontal then b.right-b.left+6 else 2,
+				if horizontal then 2 else b.bottom-b.top+6)
+		end
+	end
+	if rig.overlay.provider and not rig.ambience then
+		rig.ambience={}
+		for i=1,12 do
+			local dot=self:box(rig.canvas,0,0,2,2,"accent")
+			dot.ZIndex=2; dot.Active=false; table.insert(rig.ambience,dot)
+		end
+	end
+	for i,dot in rig.ambience or {} do
+		dot.Visible=appearance.Ambience==true and not self:Get("ui.reduced")
+		dot.Position=UDim2.fromOffset(9+(i*61+now*(4+i%3*2))%218,6+(i*83-now*(3+i%4))%250)
+		dot.BackgroundTransparency=0.78+0.12*math.sin(now+i)
+	end
+	if rig.overlay.provider or rig.wasCustom then
+	for _, part in rig.model:GetChildren() do
+		if part:IsA("BasePart") and part.Name ~= "HumanoidRootPart" then
+			local base = Color3.fromHex("A3A2A5")
+			if appearance.Tint then base = base:Lerp(appearance.Tint, 0.22) end
+			if appearance.Chams and appearance.Color then
+				local color = appearance.Color
+				local style = appearance.Style or "Solid"
+				local speed = appearance.Speed or 1
+				local blend = math.clamp((part.Position.Y+3)/5,0,1)
+				if style:find("Flow") then blend=(blend+now*speed*0.2)%1 end
+				if style:find("Gradient") and appearance.Second then color=appearance.Second:Lerp(color,blend) end
+				if style=="Rainbow" or style:find("Prism") then color=Color3.fromHSV((now*speed*0.08+blend*0.2)%1,0.8,1) end
+				local alpha=appearance.Opacity or 0.55
+				if style:find("Pulse") then alpha*=0.6+0.4*(math.sin(now*speed*2)+1)/2 end
+				if style=="Shift" and appearance.Second then color=color:Lerp(appearance.Second,(math.sin(now*speed*2)+1)/2) end
+				base=base:Lerp(color,alpha)
+			end
+			part.Color=base
+		end
+	end
+	rig.wasCustom=rig.overlay.provider~=nil
+	end
 end
 return P
 
@@ -5685,6 +5839,9 @@ return function(V, Page, Section, Control)
 	function Page:Select()
 		self.w:Go(self.key)
 	end
+	function V:GetPage(path)
+		return self.pages[path]
+	end
 	for kind in Section.elements do
 		if kind ~= "Separator" then
 			Section["Add" .. kind] = function(s, ...)
@@ -5769,6 +5926,9 @@ return function(V, Page, Section, Control)
 	end
 	function V:SetOpen(on)
 		self:Show(on)
+	end
+	function V:IsOpen()
+		return not self.dead and self.main.Visible
 	end
 	function V:SetMaximized(v)
 		self.maximized = v
@@ -6010,7 +6170,8 @@ function V.new(options)
 		Name = HttpService:GenerateGUID(false),
 		ResetOnSpawn = false,
 		Enabled = false,
-		DisplayOrder = opts.DisplayOrder or 25,
+		-- Game inventories commonly sit above ordinary HUD layers.
+		DisplayOrder = opts.DisplayOrder or 2147483647,
 		ZIndexBehavior = Enum.ZIndexBehavior.Sibling,
 	})
 	self.gui:SetAttribute("VantaOwned", true)
