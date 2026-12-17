@@ -46,7 +46,9 @@ function C.place(x, y, w, h, W, H)
 end
 function C.popup(x, y, aw, ah, w, h, W, H)
 	w, h = math.min(w, W), math.min(h, H)
-	local px, py = C.place(x + aw - w, if y + ah + h + 4 > H then y - h - 4 else y + ah + 4, w, h, W, H)
+	local below, above = H - y - ah - 4, y - 4
+	local py0 = if below >= h or below >= above then y + ah + 4 else y - h - 4
+	local px, py = C.place(x + aw - w, py0, w, h, W, H)
 	return px, py, w, h
 end
 function C.layout(W, H, scale, expanded, density, manual, maximized)
@@ -344,7 +346,7 @@ function UI:button(p, t, x, y, w, h, fn, role)
 	o.BackgroundTransparency = idle
 	if role == "accent" then self:paint(o, "TextColor3", "onAccent") end
 	local stroke = self:border(o)
-	local outlined = role == "raised"
+	local outlined = false
 	stroke.Enabled = outlined
 	local function rest()
 		stroke.Enabled = outlined
@@ -355,22 +357,23 @@ function UI:button(p, t, x, y, w, h, fn, role)
 		o.BackgroundTransparency = idle
 	end
 	local function hover()
+		if o:GetAttribute("FlatLabel") then return end
 		if self.ready and not self:motionEnabled("hover") then
 			return
 		end
 		if not o.Interactable then
 			return
 		end
-		stroke.Enabled = true
-		self:paint(stroke, "Color", if role then "highlight" else "edge")
-		o.BackgroundTransparency = if role then 0.08 else 0.38
+		stroke.Enabled = false
+		o.BackgroundTransparency = if role then 0.12 else 0.85
 	end
 	o.MouseEnter:Connect(hover)
 	o.MouseLeave:Connect(rest)
 	o.SelectionGained:Connect(hover)
 	o.SelectionLost:Connect(rest)
 	o.MouseButton1Down:Connect(function()
-		o.BackgroundTransparency = 0.5
+		if o:GetAttribute("FlatLabel") then return end
+		o.BackgroundTransparency = 0.2
 	end)
 	o.Activated:Connect(function()
 		rest()
@@ -964,9 +967,7 @@ function B:window()
 	self.searchButton.Placeholder.Size = UDim2.new(1, -110, 1, 0)
 	self.searchButton["Key_Ctrl K"].Position = UDim2.new(1, -63, 0, 7)
 	self.searchButton.Placeholder.ClipsDescendants = true
-	self:hint(self.logo, function()
-		return "Navigation, favorites and panel settings"
-	end)
+	
 	self:hit(self.searchButton, "Search", function()
 		self:search(false)
 	end)
@@ -979,54 +980,16 @@ function B:window()
 		end
 	end)
 	self:hit(self.avatar, "MyProfile", function()
-		self:Go("Profiles")
+		self:Go("Home")
 	end)
 	self:hint(self.avatar, function()
 		return "My profile"
 	end)
-	self:hit(self.logo, "Navigation", function()
-		local actions = {
-			{
-				"My profile",
-				function()
-					self:Go("Profiles")
-				end,
-			},
-			{
-				"Favorites",
-				function()
-					self:search(true)
-				end,
-			},
-			{
-				"ESP Preview",
-				function()
-					self:Go("Preview")
-				end,
-			},
-			{
-				"More settings",
-				function()
-					self:Go("Settings/Preferences")
-				end,
-			},
-			{
-				"Profile tools",
-				function()
-					self:Go("Manage")
-				end,
-			},
-		}
-		for _, p in self.tabs do
-			table.insert(actions, {
-				p.name,
-				function()
-					self:Go(p.key)
-				end,
-			})
-		end
-		self:menu(self.logo, actions)
-	end, 9)
+	-- Brand mark is decorative, not a second navigation menu.
+	for _, child in self.logo:GetChildren() do
+		if child:IsA("Frame") or child:IsA("ImageLabel") then child.Visible = false end
+	end
+	self:glyph(self.logo, "layers", 28, "accent")
 	for name, symbol in { MinimizeIcon = "minus", ExpandIcon = "maximize-2", CloseIcon = "x" } do
 		local icon = self.bar[name]
 		for _, segment in icon:GetChildren() do
@@ -1103,8 +1066,8 @@ function B:chromeSize(side, w, h, top)
 	rail.Inside.Size = UDim2.new(1, -25, 1, 0)
 	rail.Edge.Position = UDim2.new(1, -1, 0, 0)
 	rail.Edge.Size = UDim2.new(0, 1, 1, 0)
-	rail.ProfileLine.Position = UDim2.new(0, 16, 1, -77)
-	rail.ProfileLine.Size = UDim2.new(1, -32, 0, 1)
+	rail.ProfileLine.Position = UDim2.new(0, 0, 1, -77)
+	rail.ProfileLine.Size = UDim2.new(1, 0, 0, 1)
 	rail.Avatar.Position = UDim2.new(0, 15, 1, -65)
 	rail.Online.Position = UDim2.new(0, 50, 1, -29)
 	local expanded = side > 78
@@ -1225,6 +1188,15 @@ function Pages:fitArtwork(page, width, cols, cw)
 		total = place(art.Motion, cols, right + 16, 140)
 	else
 		local dashboard = page.key == "Home"
+		if dashboard and self.homeAccount then
+			art.Welcome.Visible = false
+			art.QuickAccess.Visible = false
+			art.Shortcuts.Visible = false
+			local accountWidth = math.min(340, width)
+			at(self.homeAccount, 0, 0, accountWidth, 222)
+			at(art, 2, 2, width, 226)
+			return 230
+		end
 		local hero = if dashboard then art.Welcome else art.Account
 		local hh = if dashboard then 154 else 127
 		local h = if dashboard then 244 else 271
@@ -1312,6 +1284,31 @@ function Pages:bindArt()
 		end
 	end
 	local home = self.art.Home
+	local player = game:GetService("Players").LocalPlayer
+	local account = self:box(home, 0, 0, 340, 222, "panel")
+	account.Name = "AccountCard"
+	self:border(account)
+	self.homeAccount = account
+	local avatar = self:instance("ImageLabel", account, {
+		BackgroundTransparency = 1, Position = UDim2.fromOffset(14, 15), Size = UDim2.fromOffset(52, 52),
+		Image = "rbxthumb://type=AvatarHeadShot&id=" .. player.UserId .. "&w=150&h=150"
+	})
+	self:instance("UICorner", avatar, {CornerRadius = UDim.new(0, 8)})
+	local name = self:text(account, player.DisplayName, 78, 15, 240, 25, 17)
+	name.Size = UDim2.new(1, -92, 0, 25)
+	local user = self:text(account, "@" .. player.Name, 78, 40, 240, 22, 12, "muted")
+	user.Size = UDim2.new(1, -92, 0, 22)
+	local divider = self:box(account, 14, 80, 1, 1, "edge")
+	divider.Size = UDim2.new(1, -28, 0, 1)
+	self.licenseLabels = {}
+	for i, item in { {"Plan", "Access"}, {"TimeLeft", "Time remaining"}, {"Status", "Status"} } do
+		local y = 86 + (i - 1) * 40
+		self:text(account, item[2], 14, y, 112, 36, 13, "muted")
+		local value = self:text(account, "Not set", 132, y, 188, 36, 13)
+		value.Size = UDim2.new(1, -146, 0, 36)
+		value.TextXAlignment = Enum.TextXAlignment.Right
+		self.licenseLabels[item[1]] = value
+	end
 	home.Welcome.Greeting.Text = "Welcome to " .. self.titleName
 	showPlaceName(self, home.Welcome.ActiveProfile)
 	local links = home.QuickAccess
@@ -1397,6 +1394,12 @@ function Pages:bindArt()
 	end
 
 end
+function Pages:SetLicenseInfo(info)
+	assert(type(info) == "table", "Expected license info")
+	for key, label in self.licenseLabels or {} do
+		if info[key] ~= nil then label.Text = tostring(info[key]) end
+	end
+end
 function Pages:profileStatus()
 	local art = self.art.Profiles
 	local active = art.Profiles.Default
@@ -1416,17 +1419,13 @@ return function(w, r, c, title, opt)
 		if element.click then element.click(c) else c:context() end
 	end, element.role)
 	c.label = label
+	if not element.actionOnly then label:SetAttribute("FlatLabel", true) end
 	label.TextSize = 14
 	label.TextXAlignment = Enum.TextXAlignment.Left
 	label.MouseButton2Click:Connect(function()
 		c:context()
 	end)
-	w:hint(r, function()
-		return (if element.hint then element.hint(c) else c.title)
-			.. (if c.conflict then " • Key conflict" else "")
-			.. "  "
-			.. (c.why or opt.Description or "")
-	end)
+
 end
 
 end
@@ -1494,8 +1493,8 @@ registry["Elements/Keybind"] = function()
 local C = loadModule("Core/Core")
 local Keybind = {
 	modes = { "Hold", "Toggle", "Always" },
-	width = 152,
-	reserve = 70,
+	width = 132,
+	reserve = 0,
 	stack = true,
 }
 local prefix = "vanta.shortcut."
@@ -1515,21 +1514,20 @@ function Keybind.build(c, w, r, opt, field)
 	field(function()
 		w:captureKey(c)
 	end)
-	c.mode = w:button(r, "", 0, 0, 66, 30, function(b)
+	c.mode = w:text(r, "", 0, 0, 1, 1, 12, "muted")
+	c.mode.Visible = false
+	c.field.TextSize = 12
+	c.field.MouseButton2Click:Connect(function()
+		if id == "ui.menu" or c.disabled then return end
 		local items = {}
 		for _, m in Keybind.modes do
-			table.insert(items, {
-				m,
-				function()
-					c:Set({ key = c.value.key, mode = m })
-				end,
-			})
+			table.insert(items, { (if c.value.mode == m then "✓  " else "    ") .. m, function()
+				c:Set({key = c.value.key, mode = m})
+			end })
 		end
-		w:menu(b, items)
-	end, "raised")
-	if id == "ui.menu" then
-		c.mode.Interactable = false
-	end
+		table.insert(items, {"Clear keybind", function() c:Set({key = "", mode = "Toggle"}) end})
+		w:menu(c.field, items)
+	end)
 	w.binds[id] = c
 end
 
@@ -1677,10 +1675,11 @@ function Keybind.render(self, w, b, v)
 	b.Text = if w.capture == self
 		then "Press key…"
 		else (if self.conflict then "! " else "") .. (if v.key == "" then "None" else v.key)
-	w:paint(b, "TextColor3", if self.conflict then "bad" elseif w.capture == self then "highlight" else "text")
-	w:paint(b, "BackgroundColor3", if w.capture == self then "tint" else "key")
+	w:paint(b, "TextColor3", if self.conflict then "bad" else "text")
+	w:paint(b, "BackgroundColor3", "key")
 	w:paint(self.mode, "TextColor3", "muted")
 	self.mode.Text = v.mode
+	if self.id ~= "ui.menu" and w.capture ~= self then b.Text ..= " / " .. v.mode end
 	if self.id == "ui.menu" and w.menuCaption then
 		w.menuCaption.Text = b.Text
 	end
@@ -1895,7 +1894,12 @@ function Slider.render(self, w, b, v)
 	if not b:IsFocused() then
 		b.Text = string.format("%.6g", v) .. (self.opt.Unit or "")
 	end
-	self.fill.Size = UDim2.new((v - self.opt.Min) / math.max(1e-10, self.opt.Max - self.opt.Min), 0, 1, 0)
+	local size = UDim2.new((v - self.opt.Min) / math.max(1e-10, self.opt.Max - self.opt.Min), 0, 1, 0)
+	if self.id:sub(1, 4) == "rig." and w.mounted and not w.batch and not w:Get("ui.reduced") then
+		if self.sliderTween then self.sliderTween:Cancel() end
+		self.sliderTween = game:GetService("TweenService"):Create(self.fill, TweenInfo.new(0.10, Enum.EasingStyle.Quad), {Size = size})
+		self.sliderTween:Play()
+	else self.fill.Size = size end
 end
 
 function Slider.build(c, w, r, opt, field)
@@ -2056,9 +2060,16 @@ end
 local function open(self)
 	local w, opt = self.w, self.opt
 	local search = opt.Search or #opt.Options > 8
-	local h = if search then 43 else 5
-	local p = w:popup(self.surfaceAnchor or self.field, 224, h + math.min(7, math.max(1, #opt.Options)) * 34 + 6)
-	local list = w:scroll(p, 4, h, 216, math.min(7, math.max(1, #opt.Options)) * 34)
+	local h = if search then 38 else 4
+	local anchor = self.surfaceAnchor or self.field
+	local _, _, aw = w:rect(anchor)
+	local popupWidth = math.max(1, math.min(w.W, math.max(aw, 156)))
+	local listHeight = math.max(1, math.min(7 * 28, math.max(1, #opt.Options) * 28, w.H - h - 8))
+	local p = w:popup(anchor, popupWidth, h + listHeight + 4)
+	local list = w:scroll(p, 4, h, popupWidth - 8, listHeight)
+	p.ScrollingEnabled = h + listHeight + 4 > w.H
+	p.ScrollBarThickness = 0
+	list.ScrollBarThickness = 2
 	local index, choices = 1, {}
 	local function choose(s)
 		if not s then
@@ -2093,27 +2104,27 @@ local function open(self)
 		end
 		for i, s in choices do
 			local on = if opt.Multi then table.find(self.value, s) else self.value == s
-			local b = w:button(list, s, 0, (i - 1) * 34, 209, 32, function()
+			local b = w:button(list, s, 0, (i - 1) * 28, popupWidth - 12, 26, function()
 				choose(s)
 				if opt.Multi and list.Parent then
 					render()
 				end
-			end, if on then "tint" else "panel")
+			end, if on then "tint" else nil)
 			b.TextXAlignment = Enum.TextXAlignment.Left
-			w:instance("UIPadding", b, { PaddingLeft = UDim.new(0, 30), PaddingRight = UDim.new(0, 8) })
+			w:instance("UIPadding", b, { PaddingLeft = UDim.new(0, 24), PaddingRight = UDim.new(0, 8) })
 			if on then
-				w:glyph(b, "check", 15, "highlight").Position = UDim2.new(0, -15, 0.5, 0)
+				w:glyph(b, "check", 12, "accent").Position = UDim2.new(0, -12, 0.5, 0)
 			end
 			if opt.Priority and on then
-				b.Size = UDim2.fromOffset(141, 32)
+				b.Size = UDim2.fromOffset(math.max(1, popupWidth - 78), 26)
 				for j, step in { -1, 1 } do
 					w:button(
 						list,
 						if step < 0 then "↑" else "↓",
-						143 + (j - 1) * 33,
-						(i - 1) * 34,
+						popupWidth - 76 + (j - 1) * 33,
+						(i - 1) * 28,
 						31,
-						32,
+						26,
 						function()
 							self:Move(s, step)
 							render()
@@ -2122,14 +2133,12 @@ local function open(self)
 					)
 				end
 			end
-			if i == index then
-				w:paint(b, "TextColor3", "highlight")
-			end
+			if i == index and not on then b.BackgroundTransparency = 0.86 end
 		end
 		if #choices == 0 then
 			w:text(list, "No options", 8, 0, 190, 32)
 		end
-		list.CanvasSize = UDim2.fromOffset(0, #choices * 34)
+		list.CanvasSize = UDim2.fromOffset(0, #choices * 28)
 	end
 	local function filter(query)
 		choices = {}
@@ -2142,7 +2151,7 @@ local function open(self)
 		render()
 	end
 	if search then
-		local q = w:edit(p, "", 6, 5, 212, 32)
+		local q = w:edit(p, "", 5, 4, popupWidth - 10, 29)
 		q.PlaceholderText = "Filter options"
 		q:GetPropertyChangedSignal("Text"):Connect(function()
 			filter(q.Text)
@@ -2159,7 +2168,7 @@ local function open(self)
 		elseif key == "Up" or key == "Down" then
 			index = math.clamp(index + (if key == "Down" then 1 else -1), 1, math.max(1, #choices))
 			render()
-			list.CanvasPosition = Vector2.new(0, (index - 1) * 34)
+			list.CanvasPosition = Vector2.new(0, (index - 1) * 28)
 		end
 	end
 end
@@ -2180,7 +2189,7 @@ function Dropdown.build(c, w, r, opt, field)
 	else
 		c.field.TextXAlignment = Enum.TextXAlignment.Left
 		w:instance("UIPadding", c.field, { PaddingLeft = UDim.new(0, 10), PaddingRight = UDim.new(0, 29) })
-		w:glyph(c.field, "chevron-down", 15).Position = UDim2.new(1, 14, 0.5, 0)
+		w:glyph(c.field, "chevron-down", 12).Position = UDim2.new(1, 14, 0.5, 0)
 	end
 end
 
@@ -2499,6 +2508,14 @@ function T:context()
 	if self.element.menuAction then
 		local action = self.element.menuAction(self)
 		if action then table.insert(items, 2, action) end
+		local binding = self.binding
+		if binding and not binding.disabled then
+			for i, mode in {"Hold", "Toggle", "Always"} do
+				table.insert(items, 2+i, { (if binding.value.mode == mode then "✓  " else "    ") .. mode, function()
+					binding:Set({key = binding.value.key, mode = mode})
+				end })
+			end
+		end
 	end
 	w:menu(self.surface or self.label, items)
 end
@@ -2628,7 +2645,8 @@ function Tabs.layout(w, path, side, width)
 			child.indicator.Visible=child==selected
 			nav.Font=if child==selected then Enum.Font.GothamMedium else Enum.Font.Gotham
 			w:paint(nav,"TextColor3",if child==selected then "text" else "muted")
-			w:paint(nav,"BackgroundColor3",if child==selected then "tint" else "panel")
+			w:paint(nav,"BackgroundColor3","panel")
+			nav.BackgroundTransparency = if child == selected then 0.35 else 1
 		end
 		row.track.Visible=true
 		row.track.Position=UDim2.fromOffset(side+24,79+(depth-1)*42)
@@ -2716,11 +2734,10 @@ function L:page(name, icon, parent)
 			self:Go(key)
 		end, "panel")
 		page.indicator = self:box(page.nav, 0, 0, 1, 1)
-		page.indicator.Size = UDim2.fromScale(1, 1)
-		self:instance("UICorner", page.indicator, { CornerRadius = UDim.new(0, 6) })
-		local outline = self:border(page.indicator)
-		self:paint(outline, "Color", "accent")
-		outline.Transparency = 0.48
+		page.indicator.Position = UDim2.new(0, 6, 1, -2)
+		page.indicator.Size = UDim2.new(1, -12, 0, 2)
+		page.indicator.BackgroundTransparency = 0
+		self:paint(page.indicator, "BackgroundColor3", "accent")
 	elseif icon then
 		table.insert(self.tabs, page)
 		self:railButton(page)
@@ -2902,7 +2919,7 @@ function L:layout(animate)
 		H,
 		self.scale,
 		self:Get("ui.sidebar") == "Expanded" or (self:Get("ui.sidebar") == "Auto" and self.W >= 1150),
-		if self:Get("ui.dynamic") then density else 0,
+		0,
 		manual,
 		self.maximized
 	)
@@ -2931,12 +2948,7 @@ function L:layout(animate)
 		if manual
 			then math.max(324, math.floor(manual.h / self.scale))
 			elseif self.maximized then math.floor(self.H * 0.94)
-			elseif not self:Get("ui.dynamic") then math.min(640, math.floor(self.H * 0.9))
-			elseif self.art[page.key] then math.min(
-				math.max(602, math.min(total + 186, 740)),
-				math.floor(self.H * 0.9)
-			)
-			else math.clamp(total + 186 + sub, math.min(486, self.H), math.max(486, math.floor(self.H * 0.90)))
+			else math.min(640, self.H)
 	)
 	self.columns = cols
 	self.main.Size = UDim2.fromOffset(w, h)
@@ -3389,7 +3401,7 @@ function P:panelLayout()
 			t.h = math.clamp(48 + 34 * count, 86, 218)
 			t.empty = count == 0
 		end
-		o.Visible = editing or (self:Get("panel." .. name) and not (t.empty and self:Get("keys.hide")))
+		o.Visible = (editing or (self:Get("panel." .. name) and not (t.empty and self:Get("keys.hide")))) and (name ~= "preview" or self.main.Visible)
 		o.ZIndex = if editing then 18 else 4
 		if name == "keys" then
 			o.BackgroundTransparency = self:Get("keys.alpha") / 100
@@ -3435,7 +3447,7 @@ function P:panelsInit()
 		guide.BackgroundTransparency = 0.5
 	end
 	for _, info in
-		{ { "watermark", "Vanta", 270, 34 }, { "preview", "ESP preview", 238, 362 }, { "keys", "Keybinds", 260, 202 } }
+		{ { "watermark", "Vanta", 270, 34 }, { "preview", "ESP preview", 238, 306 }, { "keys", "Keybinds", 260, 202 } }
 	do
 		local name, title, width, height = unpack(info)
 		if name == "watermark" then
@@ -3472,21 +3484,18 @@ function P:panelsInit()
 		end
 		self:movable(name, label, f)
 		do
-			local close = self:button(f, "", width - 35, 2, 32, 32, function()
-				self:Panel(name, false)
-			end)
-			self:glyph(close, "x", 16)
+			if name ~= "keys" then
+				local close = self:button(f, "", width - 29, 5, 24, 24, function() self:Panel(name, false) end)
+				self:glyph(close, "x", 13)
+			end
 			t.content = self:scroll(f, 0, 38, width, height - 40)
 			if name == "preview" then
 				t.scale = self:instance("UIScale", f, { Scale = 1 })
-				local settings = self:button(f, "", width - 71, 2, 32, 32, function()
-					self:Show(true)
-					if self.W < 860 then
-						self:Panel("preview", false)
-					end
-					self:Go("Settings/ESP Preview")
+				f.BackgroundTransparency = 0.18
+				local settings = self:button(f, "", width - 56, 5, 24, 24, function(b)
+					self:previewSettings(b)
 				end)
-				self:glyph(settings, "settings", 16)
+				self:glyph(settings, "settings", 14)
 				self:rig(t.content)
 			else
 				self.list = t.content
@@ -3514,7 +3523,7 @@ function P:tick(dt)
 			self.highlights[row] = nil
 		end
 	end
-	if self.panels.preview.frame.Visible and self.floatingRig and (self:Get("rig.rotate") or self.floatingRig.overlay.provider) then
+	if self.panels.preview.frame.Visible and self.floatingRig then
 		if self:Get("rig.rotate") and not self:Get("ui.reduced") then self.angle += dt * 0.7 end
 		self:camera()
 	end
@@ -3711,43 +3720,54 @@ function Preview.style(w, o)
 end
 
 -- Coordinates are in the fixed 218 x 264 sample viewport, offset by 9 px.
-function Preview.draw(o, camera)
+function Preview.draw(o, camera, model)
 	local focal = 132 / math.tan(math.rad(camera.FieldOfView / 2))
 	local function point(x, y, z)
 		local p = camera.CFrame:PointToObjectSpace(Vector3.new(x, y, z or 0))
 		local scale = focal / -p.Z
 		return Vector2.new(118 + p.X * scale, 132 - p.Y * scale)
 	end
+	local function project(v) return point(v.X, v.Y, v.Z) end
+	local function joint(name, y)
+		local part = model and model:FindFirstChild(name)
+		return if part then project(part.CFrame:PointToWorldSpace(Vector3.new(0,y,0))) else point(0,0)
+	end
 	local left, right, top, bottom = 236, 0, 264, 0
 	local function include(p)
 		left, right = math.min(left, p.X), math.max(right, p.X)
 		top, bottom = math.min(top, p.Y), math.max(bottom, p.Y)
 	end
-	for x = -1, 1, 2 do
-		for z = -1, 1, 2 do
-			include(point(x * 0.625, 2.125, z * 0.625))
-			include(point(x * 2, 1, z * 0.5))
-			include(point(x * 2, -1, z * 0.5))
-			include(point(x, -3, z * 0.5))
+	if model then
+		for _, part in model:GetChildren() do
+			if part:IsA("BasePart") and part.Name ~= "HumanoidRootPart" then
+				for x=-1,1,2 do for y=-1,1,2 do for z=-1,1,2 do
+					include(project(part.CFrame:PointToWorldSpace(Vector3.new(x*part.Size.X/2,y*part.Size.Y/2,z*part.Size.Z/2))))
+				end end end
+			end
 		end
+	else
+		for x=-1,1,2 do for z=-1,1,2 do
+			include(point(x*2,2,z*0.5)); include(point(x*2,-3,z*0.5))
+		end end
 	end
-	left, right = math.floor(left - 4), math.ceil(right + 4)
+	left, right = math.max(19, math.floor(left - 4)), math.min(220, math.ceil(right + 4))
 	top, bottom = math.max(19, math.floor(top - 4)), math.min(245, math.ceil(bottom + 4))
 	local t = o.thickness
 	local width, height = right - left, bottom - top
 	place(o.rounded,left,top,width,height)
 	if o.provider then
-		local neck, hips = point(0, 0.7), point(0, -0.85)
+		local neck, hips = joint("Torso",0.7), joint("Torso",-0.85)
 		local bones = {}
 		local function bone(a, b) table.insert(bones, {a.X, a.Y, b.X, b.Y}) end
-		bone(point(0, 1.5), neck)
+		bone(joint("Head",0), neck)
 		bone(neck, hips)
 		for side = -1, 1, 2 do
-			local shoulder, hip = point(side * 1.5, 0.7), point(side * 0.5, -0.85)
-			bone(neck, shoulder); bone(shoulder, point(side * 1.5, -0.85))
-			bone(hips, hip); bone(hip, point(side * 0.5, -2.8))
+			local name = if side < 0 then "Left" else "Right"
+			local shoulder, hip = joint(name .. " Arm",0.8), joint(name .. " Leg",0.9)
+			bone(neck, shoulder); bone(shoulder, joint(name .. " Arm",-0.85))
+			bone(hips, hip); bone(hip, joint(name .. " Leg",-0.85))
 		end
-		local head = point(0, 1.5)
+		local head = joint("Head",0)
 		o.bounds = {left=left, right=right, top=top, bottom=bottom}
 		o.appearance = o.provider:Draw({x=left,y=top,width=width,height=height,viewportWidth=236,viewportHeight=264,
 			bones=bones,headX=head.X,headY=head.Y,health=o.hp,distance=o.sampleDistance,now=os.clock()})
@@ -3780,16 +3800,17 @@ function Preview.draw(o, camera)
 		place(obj, center.X, center.Y, delta.Magnitude + t, t)
 		obj.Rotation = math.deg(math.atan2(delta.Y, delta.X))
 	end
-	local neck, hips = point(0, 0.7), point(0, -0.85)
-	bone(point(0, 1.5), neck)
+	local neck, hips = joint("Torso",0.7), joint("Torso",-0.85)
+	bone(joint("Head",0), neck)
 	bone(neck, hips)
 	for side = -1, 1, 2 do
-		local shoulder = point(side * 1.5, 0.7)
-		local hip = point(side * 0.5, -0.85)
+		local name = if side < 0 then "Left" else "Right"
+		local shoulder = joint(name .. " Arm",0.8)
+		local hip = joint(name .. " Leg",0.9)
 		bone(neck, shoulder)
-		bone(shoulder, point(side * 1.5, -0.85))
+		bone(shoulder, joint(name .. " Arm",-0.85))
 		bone(hips, hip)
-		bone(hip, point(side * 0.5, -2.8))
+		bone(hip, joint(name .. " Leg",-0.85))
 	end
 end
 
@@ -4200,12 +4221,13 @@ return function(
 	w.undoStack = {}
 	w.redoStack = {}
 	choice(interface, "style.preset", "Theme", "Midnight", { "Midnight", "Vanta Black", "AMOLED", "Graphite", "Light", "BlackLight", "Preset", "Ocean", "Crimson", "Forest", "Sunset", "Amethyst", "Custom" })
-	choice(interface, "style.font", "Font", "Original", { "Original", "Gotham", "BuilderSans", "Roboto", "Ubuntu" })
+	choice(interface, "style.font", "Font", "BuilderSans", { "Original", "Gotham", "BuilderSans", "Roboto", "Ubuntu" })
 	choice(interface, "ui.spacing", "Spacing", "Compact", { "Compact", "Comfortable" })
-	slider(placement, "style.alpha", "Transparency", 0, 0, 80, "%")
+	slider(placement, "style.alpha", "Transparency", 18, 0, 80, "%")
 	toggle(placement, "style.blur", "Background blur", false)
 	slider(placement, "style.radius", "Corner radius", 6, 0, 16, " px")
-	toggle(placement, "ui.dynamic", "Dynamic sizing", true)
+	toggle(placement, "ui.dynamic", "Dynamic sizing", false).opt.Persist = false
+	w.controls["ui.dynamic"]:SetVisible(false)
 	toggle(placement, "ui.remember", "Remember position", true)
 	local studio = looks:Section("Theme studio")
 	local palette = {
@@ -4652,11 +4674,7 @@ function L:search(fav)
 			0,
 			math.clamp((y - 14) * self.scale, 0, math.max(0, body.AbsoluteCanvasSize.Y - body.AbsoluteWindowSize.Y))
 		)
-		local pulse = self:box(target, 0, 0, 1, 1, "accent")
-		pulse.Size = UDim2.fromScale(1, 1)
-		pulse.BackgroundTransparency = 0.76
-		pulse.ZIndex = 14
-		self.highlights[pulse] = os.clock() + 1.2
+
 	end
 	local function render()
 		list:ClearAllChildren()
@@ -5027,16 +5045,18 @@ function UI:tickUI()
 end
 function UI:menu(a, items, heading)
 	local offset = if heading then 32 else 0
-	local p = self:popup(a, 214, 8 + 34 * #items + offset)
+	local p = self:popup(a, 174, 8 + 27 * #items + offset)
 	self:animateDropdown(p)
 	if heading then
 		self:text(p, heading, 10, 1, 195, 30, 14, "bad")
 	end
 	for i, item in items do
-		self:button(p, item[1], 4, offset + 4 + (i - 1) * 34, 206, 32, function()
+		local b = self:button(p, item[1], 4, offset + 4 + (i - 1) * 27, 166, 25, function()
 			self:close()
 			item[2]()
-		end, "raised")
+		end)
+		b.TextXAlignment = Enum.TextXAlignment.Left
+		self:instance("UIPadding", b, {PaddingLeft = UDim.new(0, 8)})
 	end
 end
 function UI:confirm(a, title, run)
@@ -5176,7 +5196,7 @@ local function mannequin(w, view)
 	local function part(name, x, y, width, height)
 		return w:instance("Part", model, {
 			Name = name,
-			Anchored = name == "HumanoidRootPart",
+			Anchored = true,
 			CanCollide = false,
 			Size = Vector3.new(width, height, 1),
 			CFrame = CFrame.new(x, y, 0),
@@ -5186,7 +5206,7 @@ local function mannequin(w, view)
 	end
 	local function joint(name, parent, child, x0, y0, x1, y1)
 		w:instance("Motor6D", parent, {
-			Name = name, Part0 = parent, Part1 = child,
+			Name = name, Part0 = parent, Part1 = child, Enabled = false,
 			C0 = CFrame.new(x0, y0, 0), C1 = CFrame.new(x1, y1, 0),
 		})
 	end
@@ -5212,8 +5232,49 @@ local function mannequin(w, view)
 	return model
 end
 
+function P:previewSettings(anchor)
+	local page = self:popup(anchor, 204, 230)
+	local y = 4
+	for _, item in {{"rig.box", "Box"}, {"rig.labels", "Name"}, {"rig.bar", "Health"}, {"rig.skeleton", "Skeleton"}, {"rig.grid", "Floor"}} do
+		local id, title = item[1], item[2]
+		local b = self:button(page, "", 5, y, 194, 24, function(button)
+			self:Set(id, not self:Get(id))
+			button.Text = title .. (if self:Get(id) then "   [On]" else "   [Off]")
+		end)
+		b.Text = title .. (if self:Get(id) then "   [On]" else "   [Off]")
+		b.TextXAlignment = Enum.TextXAlignment.Left
+		y += 25
+	end
+	for _, item in {{"rig.zoom", "Zoom", 60, 120}, {"rig.health", "Health", 0, 100}} do
+		local id, title, low, high = unpack(item)
+		local label = self:text(page, title .. "  " .. self:Get(id) .. "%", 8, y, 185, 18, 12)
+		local hit = self:box(page, 8, y+19, 188, 16)
+		local bar = self:box(hit, 0, 6, 188, 4, "line")
+		local fill = self:box(bar, 0, 0, 1, 4, "accent")
+		local tween
+		fill.Size = UDim2.new((self:Get(id)-low)/(high-low), 0, 1, 0)
+		self:onDrag(hit, function()
+			return function(pos)
+				local x, _, width = self:rect(hit)
+				local v = math.round(low + math.clamp((pos.X-x)/math.max(1,width),0,1)*(high-low))
+				self:Set(id,v)
+				label.Text = title .. "  " .. v .. "%"
+				local size = UDim2.new((v-low)/(high-low),0,1,0)
+				if self:Get("ui.reduced") then fill.Size=size else
+					if tween then tween:Cancel() end
+					tween = game:GetService("TweenService"):Create(fill,TweenInfo.new(0.09,Enum.EasingStyle.Quad),{Size=size})
+					tween:Play()
+				end
+			end
+		end)
+		y += 43
+	end
+end
+
 function P:rig(p)
-	p.CanvasSize = UDim2.fromOffset(236, 314)
+	p.CanvasSize = UDim2.fromOffset(236, 264)
+	p.ScrollBarThickness = 0
+	p.ScrollingEnabled = false
 	p.ScrollingDirection = Enum.ScrollingDirection.XY
 	self.angle = 0
 	local rig = { views = {} }
@@ -5225,15 +5286,18 @@ function P:rig(p)
 	view.LightColor = Color3.fromRGB(255, 255, 255)
 	view.LightDirection = Vector3.new(-1, -1, 1)
 	rig.model = mannequin(self, view)
+	view.BackgroundTransparency = 0.18
+	rig.floor = {}
 	rig.grid = self:instance("Folder", view, { Name = "FloorGrid" })
 	for i = -4, 4 do
 		for _, alongX in { false, true } do
-			self:instance("Part", rig.grid, {
+			local line = self:instance("Part", rig.grid, {
 				Name = "Grid", Anchored = true, CanCollide = false,
 				Size = if alongX then Vector3.new(8, 0.02, 0.02) else Vector3.new(0.02, 0.02, 8),
 				CFrame = if alongX then CFrame.new(0, -3.05, i) else CFrame.new(i, -3.05, 0),
 				Color = Color3.fromHex("656578"),
 			})
+			table.insert(rig.floor, {part = line, offset = i, alongX = alongX})
 		end
 	end
 	rig.overlay = ESP.new(self, p)
@@ -5252,16 +5316,6 @@ function P:rig(p)
 			self:updateRig()
 		end
 	end)
-	for i, s in { "Front", "Side", "Back", "Reset" } do
-		rig.views[i] = self:button(p, s, 7 + (i - 1) * 56, 272, 54, 34, function()
-			self.angle = if i == 4 then 0 else (i - 1) * math.pi / 2
-			self:Set("rig.rotate", false)
-			if i == 4 then
-				self:Set("rig.zoom", 100)
-			end
-			self:updateRig()
-		end, "raised")
-	end
 	self:updateRig()
 end
 
@@ -5335,9 +5389,28 @@ function P:camera()
 	local d = 1210 / self:Get("rig.zoom")
 	local rig = self.floatingRig
 	rig.cam.CFrame = CFrame.lookAt(Vector3.new(math.sin(a) * d, 0.35, -math.cos(a) * d), Vector3.new(0, -0.5, 0))
-	ESP.draw(rig.overlay, rig.cam)
-	local appearance = rig.overlay.appearance or {}
 	local now = os.clock()
+	local reduced = self:Get("ui.reduced")
+	local phase = if reduced then 0 else now * 8
+	local bob = if reduced then 0 else math.abs(math.sin(phase)) * 0.12
+	local torso = CFrame.new(0, bob, 0) * CFrame.Angles(if reduced then 0 else -0.09, 0, 0)
+	local model = rig.model
+	model.Torso.CFrame = torso
+	model.Head.CFrame = torso * CFrame.new(0, 1.5, 0)
+	for sign = -1, 1, 2 do
+		local side = if sign < 0 then "Left" else "Right"
+		local swing = if reduced then 0 else math.sin(phase) * sign * 0.66
+		model[side .. " Arm"].CFrame = torso * CFrame.new(sign * 1.5, 0.5, 0) * CFrame.Angles(swing, 0, 0) * CFrame.new(0, -0.5, 0)
+		model[side .. " Leg"].CFrame = torso * CFrame.new(sign * 0.5, -1, 0) * CFrame.Angles(-swing, 0, 0) * CFrame.new(0, -1, 0)
+	end
+	for _, line in rig.floor do
+		if line.alongX then
+			local z = (line.offset + (if reduced then 0 else now * 2.5) + 4.5) % 9 - 4.5
+			line.part.CFrame = CFrame.new(0, -3.05, z)
+		end
+	end
+	ESP.draw(rig.overlay, rig.cam, model)
+	local appearance = rig.overlay.appearance or {}
 	if rig.dropMarkers and rig.overlay.bounds then
 		local b=rig.overlay.bounds
 		for side, marker in pairs(rig.dropMarkers) do
@@ -5716,7 +5789,7 @@ return function(V, Page, Section, Control)
 		end
 		if o.Logo then
 			for _, child in w.logo:GetChildren() do
-				if child:IsA("Frame") then
+				if child:IsA("Frame") or child:IsA("ImageLabel") then
 					child.Visible = false
 				end
 			end
