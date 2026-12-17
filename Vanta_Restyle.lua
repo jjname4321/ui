@@ -1322,7 +1322,12 @@ function Pages:actionDialog(op)
 end
 function Pages:bindArt()
 	for name, art in self.art do
-		art.Parent = self.pages[name].body
+		local page = self.pages[name]
+		if not page then
+			art.Visible = false
+			continue
+		end
+		art.Parent = page.body
 		art.Visible = true
 		for _, f in art:GetChildren() do
 			if f:IsA("Frame") then
