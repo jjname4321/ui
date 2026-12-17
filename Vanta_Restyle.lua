@@ -1323,7 +1323,7 @@ end
 function Pages:bindArt()
 	for name, art in self.art do
 		local page = self.pages[name]
-		if not page then
+		if not page or not page.body then
 			art.Visible = false
 			continue
 		end
