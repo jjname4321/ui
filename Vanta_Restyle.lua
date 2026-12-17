@@ -1449,7 +1449,7 @@ end
 registry["Components/Row"] = function()
 return function(w, r, c, title, opt)
 	local element = c.element
-	local label = w:button(r, title, 4, 0, 100, 36, function()
+	local label = w:button(r, title, 10, 0, 100, 36, function()
 		if element.click then element.click(c) else c:context() end
 	end, element.role)
 	c.label = label
@@ -2097,7 +2097,7 @@ local function open(self)
 	local search = opt.Search or #opt.Options > 8
 	local h = if search then 43 else 5
 	local anchor = self.surfaceAnchor or self.field
-	local popupWidth = math.min(w.W, math.clamp(math.floor(anchor.AbsoluteSize.X / w.scale), 224, 340))
+	local popupWidth = math.min(w.W, math.clamp(math.floor(anchor.AbsoluteSize.X / w.scale), 240, 380))
 	local p = w:popup(anchor, popupWidth, h + math.min(7, math.max(1, #opt.Options)) * 34 + 6)
 	local list = w:scroll(p, 4, h, popupWidth - 8, math.min(7, math.max(1, #opt.Options)) * 34)
 	list.ScrollingEnabled = true
@@ -2141,11 +2141,11 @@ local function open(self)
 				if opt.Multi and list.Parent then
 					render()
 				end
-			end, if on then "raised" else "panel")
+			end, if on then "tint" else "panel")
 			b.TextXAlignment = Enum.TextXAlignment.Left
-			w:instance("UIPadding", b, { PaddingLeft = UDim.new(0, 30), PaddingRight = UDim.new(0, 8) })
+			w:instance("UIPadding", b, { PaddingLeft = UDim.new(0, 12), PaddingRight = UDim.new(0, 30) })
 			if on then
-				w:glyph(b, "check", 15, "accent").Position = UDim2.new(0, -15, 0.5, 0)
+				w:glyph(b, "check", 15, "accent").Position = UDim2.new(1, -12, 0.5, 0)
 			end
 			if opt.Priority and on then
 				b.Size = UDim2.fromOffset(popupWidth - 83, 32)
@@ -2166,7 +2166,7 @@ local function open(self)
 				end
 			end
 			if on then
-				w:paint(b, "TextColor3", "text")
+				w:paint(b, "TextColor3", "highlight")
 			end
 		end
 		if #choices == 0 then
@@ -2511,35 +2511,36 @@ function T:fit(width, y)
 end
 
 function T:context()
-	local w = self.w
-	local toggle = self.kind == "Toggle" or self.kind == "Checkbox"
-	local binding = if self.kind == "Keybind" then self else self.binding
-	if not toggle and not binding then return end
-	if self.disabled then return end
-	local items = {{"Keybind", function() w:captureKey(binding or self) end}}
-	if not binding or binding.id ~= "ui.menu" then
-		for _, mode in {"Toggle", "Hold", "Always"} do
-			table.insert(items, {
-				(if binding and binding.value.mode == mode then "✓  " else "") .. mode,
-				function()
-					if not binding then
-						local keybind = loadModule("Elements/Keybind")
-						binding = keybind.create(self)
-					end
-					binding:SetMode(mode)
-				end,
-			})
-		end
-		table.insert(items, {
-			if (binding or self).hideFromKeybinds then "Show in keybind list" else "Hide from keybind list",
-			function()
-				local target = binding or self
-				target.hideFromKeybinds = not target.hideFromKeybinds
-				w.bindDirty = true
-			end,
-		})
-	end
-	w:menu(self.field or self.label, items)
+ local w = self.w
+ local toggle = self.kind == "Toggle" or self.kind == "Checkbox"
+ local binding = if self.kind == "Keybind" then self else self.binding
+ if (not toggle and not binding) or self.disabled then return end
+ local p = w:popup(self.field or self.label, 196, 108)
+ local function bind() 
+  if not binding then binding = loadModule("Elements/Keybind").create(self) end
+  return binding
+ end
+ w:button(p,"Keybind",5,5,186,30,function() w:close(); w:captureKey(bind()) end,"panel")
+ local sub
+ local activation = w:button(p,"Activation",5,39,186,30,function()
+  if sub then sub:Destroy(); sub=nil; return end
+  local x,y,aw,ah = w:rect(p.Parent)
+  local sx = if x+aw+158 <= w.W then x+aw+4 else math.max(0,x-158)
+  sub = w:box(w.overlay,sx,math.clamp(y+30,0,math.max(0,w.H-108)),154,108,"panel")
+  sub.ZIndex=5; sub.Active=true; w:border(sub)
+  for i,mode in {"Toggle","Hold","Always"} do
+   local selected = binding and binding.value.mode == mode
+   w:button(sub,(if selected then "✓  " else "    ")..mode,5,5+(i-1)*33,144,30,function()
+    w:close(); bind():SetMode(mode)
+   end,if selected then "tint" else "panel")
+  end
+ end,"panel")
+ w:glyph(activation,"chevron-right",14).Position=UDim2.new(1,-13,0.5,0)
+ w:button(p,if (binding or self).hideFromKeybinds then "Show in keybind list" else "Hide from keybind list",5,73,186,30,function()
+  local target=binding or self; target.hideFromKeybinds=not target.hideFromKeybinds; w.bindDirty=true; w:close()
+ end,"panel")
+ if binding and binding.id=="ui.menu" then activation.Interactable=false end
+ w:animateDropdown(p)
 end
 local Section = { elements = elements }
 function Section:Add(k, opt)
@@ -2781,7 +2782,7 @@ function L:Tab(spec, icon)
 	return page
 end
 function L:Go(key)
-	if key == "Preview" then key = "Settings/ESP Preview" end
+	if key == "Preview" or key == "Settings/ESP Preview" or key == "Profiles" or key == "Profile" or key == "Manage" then key = "Home" end
 	if key == "Favorites" then
 		self:search(true)
 		return
@@ -3327,12 +3328,7 @@ function P:profileMenu(b)
 	table.sort(items, function(a, z)
 		return a[1] < z[1]
 	end)
-	table.insert(items, {
-		"Manage profiles",
-		function()
-			self:Go("Profiles")
-		end,
-	})
+	
 	self:menu(b, items)
 end
 return P
@@ -3519,12 +3515,9 @@ function P:panelsInit()
 			if name == "preview" then
 				t.scale = self:instance("UIScale", f, { Scale = 1 })
 				local settings = self:button(f, "", width - 71, 2, 32, 32, function()
-					self:Show(true)
-					if self.W < 860 then
-						self:Panel("preview", false)
-					end
-					self:Go("Settings/ESP Preview")
+					self:previewSettings(t.settings)
 				end)
+				t.settings = settings
 				self:glyph(settings, "settings", 16)
 				self:rig(t.content)
 			else
@@ -3534,6 +3527,23 @@ function P:panelsInit()
 	end
 end
 function P:tick(dt)
+ if not self.snowLayer then
+  self.snowLayer=self:box(self.root,0,0,1,1)
+  self.snowLayer.Size=UDim2.fromScale(1,1); self.snowLayer.ZIndex=3; self.snowLayer.Active=false
+  self.snowDots={}
+  for i=1,48 do
+   local dot=self:box(self.snowLayer,0,0,2+i%3,2+i%3,"accent")
+   dot.Active=false; dot.BackgroundTransparency=0.35+i%5*0.1
+   table.insert(self.snowDots,dot)
+  end
+ end
+ self.snowLayer.Visible=self.main.Visible and not self:Get("ui.reduced")
+ if self.snowLayer.Visible then
+  self.snowTime=(self.snowTime or 0)+dt
+  for i,dot in self.snowDots do
+   dot.Position=UDim2.fromScale((i*0.618+math.sin(self.snowTime*0.5+i)*0.025)%1,(i*0.381+self.snowTime*(0.025+i%5*0.008))%1)
+  end
+ end
 	if self.logoGradient then
 		self.logoGradient.Rotation = (self.logoGradient.Rotation + dt * 65) % 360
 	end
@@ -3561,11 +3571,25 @@ function P:tick(dt)
 			self.highlights[row] = nil
 		end
 	end
-	if self.panels.preview.frame.Visible and self.floatingRig and (self:Get("rig.rotate") or self.floatingRig.overlay.provider) then
+	if self.panels.preview.frame.Visible and self.floatingRig and (self:Get("rig.rotate") or self.floatingRig.overlay.provider or self.previewRunning or self.previewWasRunning) then
 		if self:Get("rig.rotate") and not self:Get("ui.reduced") then self.angle += dt * 0.7 end
-		self:camera()
-	end
-	if self.bindDirty then
+		local rig=self.floatingRig
+  local running=self.previewRunning and not self:Get("ui.reduced")
+  if running or self.previewWasRunning then
+   local phase=os.clock()*9*(self.previewSpeed or 1)
+   for _,joint in rig.model:GetDescendants() do
+    if joint:IsA("Motor6D") then
+     local sign=if joint.Name:find("Left") then 1 else -1
+     if joint.Name:find("Hip") or joint.Name:find("Shoulder") then
+      joint.Transform=CFrame.Angles(if running then math.sin(phase)*sign*(if joint.Name:find("Hip") then 0.65 else -0.55) else 0,0,0)
+     end
+    end
+   end
+   self.previewWasRunning=running
+  end
+  self:camera()
+ end
+ if self.bindDirty then
 		self.bindDirty = false
 		self:panelLayout()
 		self.list:ClearAllChildren()
@@ -3855,7 +3879,7 @@ return function(w)
 		for _, page in self.tabs do
 			table.insert(options, page.key)
 		end
-		table.insert(options, "Profiles")
+		-- Profile page removed from startup options
 		self.controls["pref.start"].opt.Options = options
 		local ok, data = pcall(function()
 			return H:JSONDecode(self.storage.read(key))
@@ -4248,9 +4272,9 @@ return function(
 	w.redoStack = {}
 	choice(interface, "style.preset", "Theme", "Midnight", { "Midnight", "Vanta Black", "AMOLED", "Graphite", "Light", "BlackLight", "Preset", "Ocean", "Crimson", "Forest", "Sunset", "Amethyst", "Custom" })
 	choice(interface, "style.font", "Font", "Original", { "Original", "Gotham", "BuilderSans", "Roboto", "Ubuntu" })
-	choice(interface, "ui.spacing", "Spacing", "Compact", { "Compact", "Comfortable" })
-	slider(placement, "style.alpha", "Transparency", 0, 0, 80, "%")
-	toggle(placement, "style.blur", "Background blur", false)
+	choice(interface, "ui.spacing", "Spacing", "Comfortable", { "Compact", "Comfortable" })
+	slider(placement, "style.alpha", "Transparency", 25, 0, 80, "%")
+	toggle(placement, "style.blur", "Background blur", true)
 	slider(placement, "style.radius", "Corner radius", 6, 0, 16, " px")
 	toggle(placement, "ui.dynamic", "Dynamic sizing", true)
 	toggle(placement, "ui.remember", "Remember position", true)
@@ -4464,7 +4488,7 @@ return function(
 	local startup = prefs:Section("Startup and storage")
 	toggle(startup, "pref.auto", "Auto-save profile", false)
 	toggle(startup, "pref.last", "Load last profile", true)
-	choice(startup, "pref.start", "Startup tab", "Home", { "Home", "Settings", "Profiles" })
+	choice(startup, "pref.start", "Startup tab", "Home", { "Home", "Settings" })
 	toggle(startup, "pref.resume", "Remember last tab", false)
 	add(startup, "Label", "pref.storage", if w.persistent then "Persistent storage" else "Session storage")
 	local help = prefs:Section("Interaction")
@@ -4524,7 +4548,7 @@ function V:setup()
 	local function choice(section, id, title, d, items)
 		return add(section, "Dropdown", id, title, d, { Options = items })
 	end
-	self:page("Profiles")
+	-- Profile page removed
 	local profiles = self:page("Manage")
 	local manage = profiles:Section("Manage profiles")
 	local name = add(manage, "Textbox", "profile.name", "New name", "", { Persist = false })
@@ -4558,7 +4582,7 @@ function V:setup()
 	local primary = settings:Subtab("Interface")
 	local looks = settings:Subtab("Appearance")
 	local overlays = settings:Subtab("Overlays")
-	local espPage = settings:Subtab("ESP Preview")
+	local espPage = self:page("PreviewInternal")
 	loadModule("Components/ESPPreview").settings(self, espPage, add, toggle, slider, choice)
 	local movement = settings:Subtab("Motion")
 	local prefs = settings:Subtab("Preferences")
@@ -5247,6 +5271,28 @@ local function mannequin(w, view)
 	return model
 end
 
+function P:previewSettings(anchor)
+ local p=self:popup(anchor,218,118)
+ local function label() return if self.previewRunning then "Running: On" else "Running: Off" end
+ self:button(p,label(),6,6,206,32,function(b) self.previewRunning=not self.previewRunning; b.Text=label() end,"raised")
+ for i,spec in {{"Speed",0.5,2.5,"previewSpeed",1},{"Zoom",60,120,"rig.zoom",100}} do
+  local name,lo,hi,key,default=table.unpack(spec)
+  local y=42+(i-1)*34
+  local value=if key=="rig.zoom" then self:Get(key) else self[key] or default
+  local text=self:text(p,name,8,y,70,30,13)
+  local track=self:box(p,82,y+12,124,6,"raised")
+  local fill=self:box(track,0,0,1,6,"accent")
+  fill.Size=UDim2.new((value-lo)/(hi-lo),0,1,0)
+  self:onDrag(track,function() return function(pt)
+   local x,_,width=self:rect(track)
+   local f=math.clamp((pt.X-x)/math.max(width,1),0,1)
+   local v=lo+(hi-lo)*f
+   fill.Size=UDim2.new(f,0,1,0)
+   if key=="rig.zoom" then self:Set(key,math.round(v)) else self[key]=v end
+  end end)
+ end
+ self:animateDropdown(p)
+end
 function P:rig(p)
 	p.CanvasSize = UDim2.fromOffset(236, 314)
 	p.ScrollingDirection = Enum.ScrollingDirection.XY
@@ -5287,16 +5333,7 @@ function P:rig(p)
 			self:updateRig()
 		end
 	end)
-	for i, s in { "Front", "Side", "Back", "Reset" } do
-		rig.views[i] = self:button(p, s, 7 + (i - 1) * 56, 272, 54, 34, function()
-			self.angle = if i == 4 then 0 else (i - 1) * math.pi / 2
-			self:Set("rig.rotate", false)
-			if i == 4 then
-				self:Set("rig.zoom", 100)
-			end
-			self:updateRig()
-		end, "raised")
-	end
+
 	self:updateRig()
 end
 
