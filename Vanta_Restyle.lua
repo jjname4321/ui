@@ -1383,7 +1383,7 @@ function Pages:bindArt()
 		self:captureKey(self.binds["ui.menu"])
 	end)
 	self:hit(home.Shortcuts.CommandPalette, "Search", function()
-		self:search(false)
+		self:commandBar()
 	end)
 	local profile = self.art.Profiles
 	local configs = profile.Profiles
@@ -2802,7 +2802,6 @@ function L:Go(key)
 		self:Panel("preview", true)
 		return
 	end
-	if key == "Profiles" or key == "Profile" then key = "Home" end
 	if key == "Favorites" then
 		self:search(true)
 		return
@@ -3441,7 +3440,7 @@ function P:panelLayout()
 					count += 1
 				end
 			end
-			t.h = math.clamp(48 + 42 * count, 86, 260)
+			t.h = math.clamp(44 + 28 * math.max(count, 1), 72, 240)
 			t.empty = count == 0
 		end
 		o.Visible = editing or (self:Get("panel." .. name) and not (t.empty and self:Get("keys.hide")))
@@ -3490,7 +3489,7 @@ function P:panelsInit()
 		guide.BackgroundTransparency = 0.5
 	end
 	for _, info in
-		{ { "watermark", "Vanta", 270, 34 }, { "preview", "ESP preview", 238, 362 }, { "keys", "Keybinds", 300, 202 } }
+		{ { "watermark", "Vanta", 270, 34 }, { "preview", "ESP preview", 238, 362 }, { "keys", "Keybinds", 270, 156 } }
 	do
 		local name, title, width, height = unpack(info)
 		if name == "watermark" then
@@ -3517,6 +3516,10 @@ function P:panelsInit()
 		f.ClipsDescendants = true
 		f.Visible = false
 		self:border(f)
+		if name == "keys" then
+			local corner = f:FindFirstChildOfClass("UICorner")
+			if corner then corner:Destroy() end
+		end
 		local t = { frame = f, w = width, h = height }
 		self.panels[name] = t
 		local label = self:text(f, title, 10, 0, width - (if name == "watermark" then 12 else 90), 34, 14)
@@ -3531,6 +3534,10 @@ function P:panelsInit()
 				self:Panel(name, false)
 			end)
 			self:glyph(close, "x", 16)
+			if name == "keys" then
+				local corner = close:FindFirstChildOfClass("UICorner")
+				if corner then corner:Destroy() end
+			end
 			t.content = self:scroll(f, 0, 38, width, height - 40)
 			if name == "preview" then
 				t.scale = self:instance("UIScale", f, { Scale = 1 })
@@ -3614,20 +3621,34 @@ function P:tick(dt)
 		self:panelLayout()
 		self.list:ClearAllChildren()
 		local y = 0
+		local entries = {}
 		for _, c in self.binds do
-			if not showInKeybindList(c, self:Get("keys.active")) then
-				continue
-			end
-			local row = self:box(self.list, 8, y + 2, 278, 38, if c.isActive then "tint" else "panel")
-			local dot = self:box(row, 8, 15, 6, 6, if c.isActive then "good" else "muted")
-			self:instance("UICorner", dot, {CornerRadius = UDim.new(1, 0)})
-			self:text(row, c.title, 22, 0, 128, 21, 14)
-			if self:Get("keys.mode") then self:text(row, c.value.mode, 22, 20, 128, 16, 11, "muted") end
-			local key = self:box(row, 155, 7, 65, 24, "raised")
-			local keyText = self:text(key, c.value.key, 0, 0, 65, 24, 12, if c.conflict then "bad" else "text")
-			keyText.TextXAlignment = Enum.TextXAlignment.Center
-			self:text(row, if c.isActive then "ON" else "OFF", 233, 0, 42, 38, 12, if c.isActive then "good" else "muted")
-			y += 42
+			if showInKeybindList(c, self:Get("keys.active")) then table.insert(entries, c) end
+		end
+		table.sort(entries, function(a, b)
+			if a.title == b.title then return a.id < b.id end
+			return a.title:lower() < b.title:lower()
+		end)
+		if #entries == 0 then
+			self:text(self.list, "No assigned keybinds", 12, 0, 240, 28, 12, "muted")
+			y = 28
+		end
+		for _, c in entries do
+			local row = self:box(self.list, 10, y, 246, 28)
+			row.Size = UDim2.new(1, -24, 0, 28)
+			local indicator = self:box(row, 0, 5, 2, 18, if c.isActive then "good" else "muted")
+			local indicatorCorner = indicator:FindFirstChildOfClass("UICorner")
+			if indicatorCorner then indicatorCorner:Destroy() end
+			local name = self:text(row, c.title, 9, 0, 130, 27, 13, if c.isActive then "text" else "muted")
+			name.Size = UDim2.new(1, -106, 0, 27)
+			local binding = "[" .. c.value.key .. "]"
+			if self:Get("keys.mode") then binding ..= " " .. c.value.mode end
+			local key = self:text(row, binding, 0, 0, 94, 27, 12, if c.conflict then "bad" elseif c.isActive then "good" else "muted")
+			key.Position = UDim2.new(1, -94, 0, 0)
+			key.TextXAlignment = Enum.TextXAlignment.Right
+			local line = self:box(row, 0, 27, 1, 1, "edge")
+			line.Size = UDim2.new(1, 0, 0, 1)
+			y += 28
 		end
 		self.list.CanvasSize = UDim2.fromOffset(0, y)
 	end
@@ -3887,7 +3908,6 @@ return function(w)
 		for _, page in self.tabs do
 			table.insert(options, page.key)
 		end
-		-- Profile page removed from startup options
 		self.controls["pref.start"].opt.Options = options
 		local ok, data = pcall(function()
 			return H:JSONDecode(self.storage.read(key))
@@ -4558,7 +4578,9 @@ function V:setup()
 	local function choice(section, id, title, d, items)
 		return add(section, "Dropdown", id, title, d, { Options = items })
 	end
-	-- Profile page removed
+	local profilePage = self:page("Profiles", "user-round")
+	profilePage.name = "Profile"
+	profilePage.caption.Text = "Profile"
 	local profiles = self:page("Manage")
 	local manage = profiles:Section("Manage profiles")
 	local name = add(manage, "Textbox", "profile.name", "New name", "", { Persist = false })
@@ -4711,6 +4733,151 @@ return V
 end
 registry["Components/Search"] = function()
 local L = {}
+local commandSpecs = {
+	{ "watermark", "[on/off/toggle]", "Show or hide the watermark", "panel.watermark" },
+	{ "keybinds", "[on/off/toggle]", "Show or hide keybinds", "panel.keys" },
+	{ "notifications", "[on/off/toggle]", "Enable or disable notifications", "toast.enabled" },
+	{ "blur", "[on/off/toggle]", "Enable or disable menu blur", "style.blur" },
+	{ "theme", "<name>", "Apply a theme preset" },
+	{ "notify", "<message>", "Show a notification" },
+	{ "menu", "[on/off/toggle]", "Change menu visibility" },
+	{ "profile", "", "Open the Profile page" },
+	{ "help", "", "List available commands" },
+}
+local function parseCommand(line)
+	return line:match("^%s*(%S*)%s*(.-)%s*$")
+end
+function L:runUICommand(line)
+	local name, arg = parseCommand(line)
+	name = name:lower()
+	for _, spec in commandSpecs do
+		if name ~= spec[1] then continue end
+		local flag = spec[4]
+		local action
+		if flag or name == "menu" then
+			local mode = arg:lower()
+			if mode ~= "" and mode ~= "toggle" and mode ~= "on" and mode ~= "off" then
+				return nil, "Use " .. name .. " on, off or toggle"
+			end
+			local current
+			if flag then current = self:Get(flag) else current = self.main.Visible end
+			local value = if mode == "" or mode == "toggle" then not current else mode == "on"
+			action = function()
+				if flag then self:Set(flag, value) else self:Show(value) end
+			end
+		elseif name == "theme" then
+			local preset
+			for _, option in self.controls["style.preset"].opt.Options do
+				if option:lower() == arg:lower() then preset = option break end
+			end
+			if not preset then return nil, "Enter an existing theme name (e.g. Midnight)" end
+			action = function() self:Set("style.preset", preset) end
+		elseif name == "notify" then
+			if arg == "" then return nil, "Enter a notification message" end
+			if not self:Get("toast.enabled") then return nil, "Enable notifications first" end
+			action = function() self:Notify("Vanta", arg) end
+		elseif name == "profile" then
+			if arg ~= "" then return nil, "Use profile without arguments" end
+			action = function() self:Show(true); self:Go("Profiles") end
+		elseif name == "help" then
+			return nil, "Type a command or select one below", true
+		end
+		return action
+	end
+	return nil, "Unknown command"
+end
+function L:commandBar()
+	if self.commandInput then self:close(); return end
+	local width, height = math.min(520, self.W - 16), math.min(306, self.H - 8)
+	if width < 180 or height < 110 then return end
+	local p = self:popup(nil, width, height, false, true)
+	local corner = p.Parent:FindFirstChildOfClass("UICorner")
+	if corner then corner:Destroy() end
+	local q = self:edit(p, "", 8, 8, width - 16, 34)
+	q.TextXAlignment = Enum.TextXAlignment.Left
+	q.PlaceholderText = "Enter command..."
+	self.commandInput = q
+	local list = self:scroll(p, 8, 48, width - 16, height - 74)
+	local status = self:text(p, "", 10, height - 24, width - 20, 22, 11, "muted")
+	local hint = "Up/Down select  |  Tab complete  |  Ctrl+Up history  |  Enter run"
+	local matches, index = {}, 1
+	local history = self.commandHistory or {}
+	self.commandHistory = history
+	local historyIndex = #history + 1
+	local running = false
+	local function fill(spec)
+		q.Text = spec[1] .. (if spec[2] ~= "" then " " else "")
+		q:CaptureFocus()
+		q.CursorPosition = #q.Text + 1
+	end
+	local function render()
+		list:ClearAllChildren()
+		for i, spec in matches do
+			local b = self:button(list, "", 0, (i - 1) * 31, width - 26, 29, function() fill(spec) end, if i == index then "tint" else nil)
+			local c = b:FindFirstChildOfClass("UICorner")
+			if c then c:Destroy() end
+			local label = self:text(b, spec[1] .. " " .. spec[2], 7, 0, math.floor(width * 0.48), 29, 12)
+			local desc = self:text(b, spec[3], math.floor(width * 0.48), 0, math.floor(width * 0.52) - 32, 29, 11, "muted")
+		end
+		if #matches == 0 then self:text(list, "No matching commands", 7, 0, width - 30, 29, 12, "muted") end
+		list.CanvasSize = UDim2.fromOffset(0, #matches * 31)
+	end
+	local function update()
+		local name = parseCommand(q.Text)
+		name = name:lower()
+		matches = {}
+		for _, spec in commandSpecs do
+			if spec[1]:sub(1, #name) == name then table.insert(matches, spec) end
+		end
+		index = 1
+		status.Text = hint
+		render()
+	end
+	local function run()
+		if running or self.commandInput ~= q then return end
+		local line = q.Text
+		local name, arg = parseCommand(line)
+		if name == "" then status.Text = "Enter a command or press Tab to complete"; return end
+		local chosen = matches[index]
+		if chosen and name:lower() ~= chosen[1] and arg == "" then line = chosen[1] end
+		local action, err, help = self:runUICommand(line)
+		if not action then
+			if help then q.Text = "" end
+			status.Text = err
+			task.defer(function() if self.commandInput == q then q:CaptureFocus() end end)
+			return
+		end
+		running = true
+		if history[#history] ~= line then table.insert(history, line) end
+		if #history > 30 then table.remove(history, 1) end
+		self:close()
+		local ok, failure = pcall(action)
+		if not ok then self:Notify("Command failed", tostring(failure), "error") end
+	end
+	q:GetPropertyChangedSignal("Text"):Connect(update)
+	q.FocusLost:Connect(function(enter) if enter then run() end end)
+	self.popupKey = function(key)
+		local input = game:GetService("UserInputService")
+		local ctrl = input:IsKeyDown(Enum.KeyCode.LeftControl) or input:IsKeyDown(Enum.KeyCode.RightControl)
+		if key == "Return" or key == "KeypadEnter" then
+			run()
+		elseif key == "Tab" and matches[index] then
+			fill(matches[index])
+		elseif key == "Up" or key == "Down" then
+			if ctrl then
+				historyIndex = math.clamp(historyIndex + (if key == "Up" then -1 else 1), 1, #history + 1)
+				q.Text = history[historyIndex] or ""
+				q.CursorPosition = #q.Text + 1
+			else
+				index = math.clamp(index + (if key == "Down" then 1 else -1), 1, math.max(#matches, 1))
+				render()
+				list.CanvasPosition = Vector2.new(0, math.max(0, (index - 1) * 31 - list.AbsoluteWindowSize.Y + 31))
+			end
+		end
+	end
+	update()
+	q:CaptureFocus()
+end
 function L:search(fav)
 	local width = math.min(560, self.W - 16)
 	local p = self:popup(self.searchButton, width, 316, false, true)
@@ -4718,7 +4885,7 @@ function L:search(fav)
 	q.TextXAlignment = Enum.TextXAlignment.Left
 	q:FindFirstChildOfClass("UIPadding").PaddingLeft = UDim.new(0, 32)
 	self:glyph(p, "search", 16).Position = UDim2.fromOffset(25, 25)
-	q.PlaceholderText = if fav then "Search favorites" else "Type a setting or command..."
+	q.PlaceholderText = if fav then "Search favorites" else "Search settings..."
 	local list = self:scroll(p, 8, 54, width - 16, 252)
 	local matches = {}
 	local index = 1
@@ -4874,6 +5041,11 @@ function UI:input()
 	end)
 end
 function UI:handleKey(key, processed, box)
+	local commandShortcut = key == "K" and (U:IsKeyDown(Enum.KeyCode.LeftControl) or U:IsKeyDown(Enum.KeyCode.RightControl))
+	if commandShortcut and self.commandInput and box == self.commandInput then
+		self:close()
+		return
+	end
 	if box then
 		self:captureKey(nil)
 		if box == self.editing and key == "Escape" then
@@ -4894,6 +5066,10 @@ function UI:handleKey(key, processed, box)
 			local choice = if key == "Backspace" or key == "Delete" then "" else key
 			c.element.capture(c, choice)
 		end
+		return
+	end
+	if commandShortcut and not processed then
+		self:commandBar()
 		return
 	end
 	if self.overlay and not self.tooltip then
@@ -4921,11 +5097,6 @@ function UI:handleKey(key, processed, box)
 		and (U:IsKeyDown(Enum.KeyCode.LeftControl) or U:IsKeyDown(Enum.KeyCode.RightControl))
 	then
 		self:redoChange()
-		return
-	end
-	if key == "K" and (U:IsKeyDown(Enum.KeyCode.LeftControl) or U:IsKeyDown(Enum.KeyCode.RightControl)) then
-		self:Show(true)
-		self:search(false)
 		return
 	end
 	for _, c in self.binds do
@@ -4990,6 +5161,7 @@ function UI:close()
 	self.pickerFrame = nil
 	self.anchor = nil
 	self.popupKey = nil
+	self.commandInput = nil
 	self.tooltip = nil
 	if a then
 		if self.drag and self.drag.owner:IsDescendantOf(a) then
@@ -5032,11 +5204,12 @@ function UI:popup(anchor, w, h, tip, topBar)
 			end
 		end)
 	end
-	local x, y, aw, ah = self:rect(anchor)
+	local x, y, aw, ah = 0, 0, 0, 0
+	if anchor then x, y, aw, ah = self:rect(anchor) end
 	local px, py, pw, ph = C.popup(x, y, aw, ah, w, h, self.W, self.H)
 	if topBar then
 		px = math.floor((self.W - pw) / 2)
-		py = 8
+		py = math.min(8, math.max(0, self.H - ph))
 	end
 	local shadow = self:box(a, px - 3, py + 3, pw + 6, ph + 3, "black")
 	shadow.BackgroundTransparency = 0.78
@@ -5054,7 +5227,7 @@ function UI:popup(anchor, w, h, tip, topBar)
 	page.ScrollingDirection = Enum.ScrollingDirection.XY
 	page.Active = not tip
 	page.ScrollingEnabled = not tip
-	self.anchorPos = anchor.AbsolutePosition
+	self.anchorPos = if anchor then anchor.AbsolutePosition else nil
 	return page
 end
 function UI:hint(o, get)
